@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-surface text-white;
+  }
+
+  /* Scrollbar styling */
+  ::-webkit-scrollbar       { width: 6px; }
+  ::-webkit-scrollbar-track { background: #1a1a2e; }
+  ::-webkit-scrollbar-thumb { background: #2a2a3e; border-radius: 3px; }
+}
+
+@layer components {
+  /* Mode badge colors */
+  .badge-analytics { @apply bg-analytics-500/20 text-analytics-500 border border-analytics-500/30; }
+  .badge-genai     { @apply bg-genai-500/20     text-genai-500     border border-genai-500/30; }
+  .badge-hybrid    { @apply bg-hybrid-500/20    text-hybrid-500    border border-hybrid-500/30; }
+
+  /* Glass card */
+  .glass-card {
+    @apply bg-card/80 backdrop-blur-sm border border-border rounded-xl;
+  }
+
+  /* Score bar */
+  .score-bar {
+    @apply h-1 rounded-full bg-white/10 overflow-hidden;
+  }
+}
