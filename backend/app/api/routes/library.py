@@ -7,6 +7,11 @@ FIX ROUTE ORDER: /playlists/search/public MUST be defined before
   with playlist_id="search" → 422 Unprocessable Entity. Moved search
   route above the dynamic one.
 
+FIX P2: search_public_playlists now uses ILIKE so the pg_trgm GIN index
+  (created by migration 20260418_02) is used instead of a sequential scan.
+
+FIX CQ2: update_playlist PATCH simplified from 3-branch SQL to single COALESCE.
+
 FIX PLAYLIST UPDATE: Added PATCH /playlists/{playlist_id} endpoint so
   users can rename playlists and toggle public/private after creation.
   Previously this was impossible — no endpoint existed.
@@ -16,6 +21,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 from pydantic import BaseModel
 import structlog
 
@@ -196,6 +203,79 @@ async def get_song_detail(
     )
 
 
+# ── Artists List ──────────────────────────────────────────────────
+
+@router.get("/artists", summary="Get all artists in library")
+async def get_artists_list(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """List all artists with song counts and play stats."""
+    rows = (await db.execute(text("""
+        SELECT 
+            a.id,
+            a.name,
+            COUNT(DISTINCT s.id) as song_count,
+            COUNT(DISTINCT ph.id) as total_plays
+        FROM artists a
+        LEFT JOIN songs s ON s.artist_id = a.id
+        LEFT JOIN play_history ph ON ph.song_id = s.id
+        GROUP BY a.id, a.name
+        ORDER BY total_plays DESC, a.name ASC
+    """))).fetchall()
+
+    items = [
+        {
+            "artist_id": r.id,
+            "name": r.name,
+            "song_count": r.song_count or 0,
+            "total_plays": r.total_plays or 0,
+        }
+        for r in rows
+    ]
+    return {"items": items, "count": len(items)}
+
+
+# ── Albums List ───────────────────────────────────────────────────
+
+@router.get("/albums", summary="Get all albums in library")
+async def get_albums_list(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """List all albums with metadata and play stats."""
+    rows = (await db.execute(text("""
+        SELECT 
+            a.id,
+            a.title,
+            ar.name as artist,
+            ar.id as artist_id,
+            a.release_year,
+            COUNT(DISTINCT s.id) as song_count,
+            COUNT(DISTINCT ph.id) as total_plays
+        FROM albums a
+        LEFT JOIN artists ar ON ar.id = a.artist_id
+        LEFT JOIN songs s ON s.album_id = a.id
+        LEFT JOIN play_history ph ON ph.song_id = s.id
+        GROUP BY a.id, a.title, ar.id, ar.name, a.release_year
+        ORDER BY total_plays DESC, a.title ASC
+    """))).fetchall()
+
+    items = [
+        {
+            "album_id": r.id,
+            "title": r.title,
+            "artist": r.artist or "Unknown",
+            "artist_id": r.artist_id,
+            "release_year": r.release_year,
+            "song_count": r.song_count or 0,
+            "total_plays": r.total_plays or 0,
+        }
+        for r in rows
+    ]
+    return {"items": items, "count": len(items)}
+
+
 # ── Artist Profile ────────────────────────────────────────────────
 
 @router.get("/artists/{artist_id}", response_model=ArtistProfile)
@@ -352,11 +432,11 @@ async def search_public_playlists(
         JOIN users u ON u.id=p.user_id
         LEFT JOIN playlist_songs ps ON ps.playlist_id=p.id
         WHERE p.is_public=true
-          AND (:q = '' OR LOWER(p.name) LIKE :qlike OR LOWER(u.username) LIKE :qlike)
+          AND (:q = '' OR p.name ILIKE :qlike OR u.username ILIKE :qlike)
         GROUP BY p.id, u.username
         ORDER BY song_count DESC, p.created_at DESC
         LIMIT 20
-    """), {"q": q, "qlike": f"%{q.lower()}%"})).fetchall()
+    """), {"q": q, "qlike": f"%{q}%"})).fetchall()
 
     return {
         "results": [
@@ -434,11 +514,21 @@ async def update_playlist(
         updates["is_public"] = body.is_public
 
     if updates:
-        set_clause = ", ".join(f"{k} = :{k}" for k in updates.keys())
-        updates["pid"] = playlist_id
+        # FIX CQ2: Single COALESCE UPDATE replaces the verbose 3-branch if/elif/elif.
+        # COALESCE(:val, col) preserves the existing DB value when :val is NULL,
+        # so passing None for an unchanged field is safe and correct.
         await db.execute(
-            text(f"UPDATE playlists SET {set_clause} WHERE id = :pid"),
-            updates,
+            text("""
+                UPDATE playlists
+                SET name      = COALESCE(:name,     name),
+                    is_public = COALESCE(:is_public, is_public)
+                WHERE id = :pid
+            """),
+            {
+                "pid":       playlist_id,
+                "name":      updates.get("name"),
+                "is_public": updates.get("is_public"),
+            },
         )
         await db.commit()
 
@@ -468,19 +558,39 @@ async def add_song_to_playlist(
     if not song:
         raise HTTPException(status_code=404, detail="Song not found")
 
-    max_pos = (await db.execute(text(
-        "SELECT COALESCE(MAX(position),0) FROM playlist_songs WHERE playlist_id=:pid"
-    ), {"pid": playlist_id})).scalar()
-
     try:
-        await db.execute(text("""
-            INSERT INTO playlist_songs (playlist_id, song_id, position)
-            VALUES (:pid, :sid, :pos)
-            ON CONFLICT (playlist_id, song_id) DO NOTHING
-        """), {"pid": playlist_id, "sid": body.song_id, "pos": max_pos + 1})
+        # Lock playlist row first, then allocate next position in the same transaction.
+        await db.execute(
+            text("SELECT id FROM playlists WHERE id=:pid AND user_id=:uid FOR UPDATE"),
+            {"pid": playlist_id, "uid": current_user.id},
+        )
+        next_pos = (await db.execute(
+            text("SELECT COALESCE(MAX(position),0) + 1 FROM playlist_songs WHERE playlist_id=:pid"),
+            {"pid": playlist_id},
+        )).scalar()
+
+        inserted = (await db.execute(
+            text("""
+                INSERT INTO playlist_songs (playlist_id, song_id, position)
+                VALUES (:pid, :sid, :pos)
+                ON CONFLICT (playlist_id, song_id) DO NOTHING
+                RETURNING song_id
+            """),
+            {"pid": playlist_id, "sid": body.song_id, "pos": next_pos},
+        )).fetchone()
+        if not inserted:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="Song already in playlist")
         await db.commit()
-    except Exception:
+    except IntegrityError:
         await db.rollback()
+        raise HTTPException(status_code=409, detail="Position conflict. Please retry.")
+    except HTTPException:
+        raise
+    except SQLAlchemyError as e:
+        await db.rollback()
+        logger.error("playlist_add_song_failed", playlist_id=playlist_id, song_id=body.song_id, error=str(e))
+        raise HTTPException(status_code=500, detail="Failed to add song to playlist")
 
     return {"status": "added", "playlist_id": playlist_id, "song_id": body.song_id}
 

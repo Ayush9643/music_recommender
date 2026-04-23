@@ -1,14 +1,15 @@
 """
 Pydantic schemas for all recommendation-related API payloads.
 
-Changes from v1:
-  - RecommendationResponse now has fallback_used (was already in GenAI/Hybrid,
-    now unified — Analytics also reports cold_start_popular when it falls back)
+FIX S2: UserCreate.password now requires ≥8 chars.
+  Previously `password: str` accepted a single character — no validation.
+FIX S2: UserCreate.username now requires 3–50 chars, alphanumeric+underscore only.
 """
 from enum import Enum
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, EmailStr
+import re
+from pydantic import BaseModel, EmailStr, field_validator, Field
 
 
 class RecommendationMode(str, Enum):
@@ -20,9 +21,25 @@ class RecommendationMode(str, Enum):
 # ── Auth ─────────────────────────────────────────────────────────
 
 class UserCreate(BaseModel):
-    username: str
+    username: str = Field(..., min_length=3, max_length=50)
     email:    EmailStr
-    password: str
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def username_alphanumeric(cls, v: str) -> str:
+        if not re.match(r"^[a-zA-Z0-9_]+$", v):
+            raise ValueError("Username may only contain letters, numbers, and underscores")
+        return v
+
+    @field_validator("password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        if not any(c.isalpha() for c in v):
+            raise ValueError("Password must contain at least one letter")
+        return v
 
 
 class UserResponse(BaseModel):
@@ -79,11 +96,9 @@ class RecommendedSong(BaseModel):
     explanation: str
     artist_id:   Optional[int]   = None
 
-    # GenAI / Hybrid — 30-second iTunes preview + cover art
     preview_url: Optional[str]   = None
     cover_url:   Optional[str]   = None
 
-    # Hybrid only — individual pipeline scores for comparison dashboard
     analytics_score: Optional[float] = None
     genai_score:     Optional[float] = None
 
@@ -95,9 +110,6 @@ class RecommendationResponse(BaseModel):
     timestamp:       datetime
     count:           int
     query_text:      Optional[str] = None
-    # Set when a pipeline fell back to an alternative strategy.
-    # Values: "cold_start_popular" | "analytics_failed" | "genai_failed" |
-    #         "both_failed_using_popular" | "error: <reason>"
     fallback_used:   Optional[str] = None
 
 

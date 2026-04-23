@@ -4,15 +4,36 @@ import type { RecommendationMode, RecommendationResponse, PlayEvent } from "@/ty
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
   timeout: 180000,
+  withCredentials: true,
 });
 
-api.interceptors.request.use((config) => {
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("access_token");
-    if (token) config.headers.Authorization = `Bearer ${token}`;
+let refreshPromise: Promise<any> | null = null;
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const original = error.config || {};
+    const url = original.url || "";
+    const isAuthRoute = url.includes("/api/v1/auth/login") || url.includes("/api/v1/auth/refresh");
+
+    if (error?.response?.status === 401 && !original._retry && !isAuthRoute) {
+      original._retry = true;
+      try {
+        if (!refreshPromise) {
+          refreshPromise = api.post("/api/v1/auth/refresh").finally(() => {
+            refreshPromise = null;
+          });
+        }
+        await refreshPromise;
+        return api(original);
+      } catch {
+        return Promise.reject(error);
+      }
+    }
+
+    return Promise.reject(error);
   }
-  return config;
-});
+);
 
 // ── Auth ─────────────────────────────────────────────────────────
 export const authApi = {
@@ -26,6 +47,9 @@ export const authApi = {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
   },
+  refresh: () => api.post("/api/v1/auth/refresh"),
+  logout: () => api.post("/api/v1/auth/logout"),
+  me: () => api.get("/api/v1/auth/me"),
 };
 
 // ── Recommendations ──────────────────────────────────────────────
@@ -57,13 +81,21 @@ export const libraryApi = {
   getSongDetail: (songId: number) =>
     api.get(`/api/v1/library/songs/${songId}`),
 
+  // Artists list
+  getArtists: () =>
+    api.get(`/api/v1/library/artists`),
+
   // Artist profile
   getArtistProfile: (artistId: number) =>
-    api.get(`/api/v1/library/artists/${artistId}`),
+    api.get(`/api/v1/library/artists/${artistId}/full`),
+
+  // Albums list
+  getAlbums: () =>
+    api.get(`/api/v1/library/albums`),
 
   // Album info
   getAlbumInfo: (albumId: number) =>
-    api.get(`/api/v1/library/albums/${albumId}`),
+    api.get(`/api/v1/library/albums/${albumId}/full`),
 
   // Playlists
   getPlaylists: () =>

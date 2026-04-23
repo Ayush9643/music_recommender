@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePlayer } from "@/components/ui/PlayerContext";
-import { libraryApi } from "@/lib/api";
+import { authApi, libraryApi } from "@/lib/api";
 import type { RecommendedSong } from "@/types";
 
 interface PlaylistSong {
@@ -45,6 +45,13 @@ export default function PlaylistDetailPage() {
     queryKey: ["playlist", playlistId],
     queryFn:  async () => (await libraryApi.getPlaylist(playlistId)).data,
     enabled:  !isNaN(playlistId),
+  });
+
+  const { data: me } = useQuery<{ id: number; username: string }>({
+    queryKey: ["auth", "me"],
+    queryFn: async () => (await authApi.me()).data,
+    staleTime: 60_000,
+    retry: 0,
   });
 
   const removeSongMutation = useMutation({
@@ -114,7 +121,9 @@ export default function PlaylistDetailPage() {
     );
   }
 
-  const isOwner = true;
+  const isOwner = Boolean(
+    me?.username && playlist.owner && me.username.toLowerCase() === playlist.owner.toLowerCase()
+  );
 
   return (
     <div className="min-h-screen pb-32" style={{ background: "#0a0a0f" }}>

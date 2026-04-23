@@ -1,18 +1,10 @@
 "use client";
 
-// ✅ FIX: Clear YouTube/iTunes source badge — replaces the tiny red dot
-//         Now shows a pill badge "▶ YouTube" (red) or "▶ iTunes" (green) visible in both
-//         mobile and desktop layouts, so users always know how audio is being played.
-// ✅ FIX: Duration display — shows "–:––" with a pulse animation while loading
-//         instead of "0:00", then updates as soon as duration arrives.
-// ✅ FIX: Progress bar reinforced — wider hit area, always visible handle dot.
-
 import { usePlayer } from "@/components/ui/PlayerContext";
 import {
   Play, Pause, SkipBack, SkipForward, Volume2, VolumeX,
   ListMusic, Heart, Loader2, Music, Infinity,
 } from "lucide-react";
-import { clsx } from "clsx";
 import { MODE_META } from "@/types";
 
 function formatTime(s: number) {
@@ -26,43 +18,41 @@ function getPctFromEvent(
   e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>,
   el: HTMLDivElement
 ) {
-  const rect = el.getBoundingClientRect();
+  const rect    = el.getBoundingClientRect();
   const clientX = "touches" in e
     ? e.touches[0]?.clientX ?? e.changedTouches[0]?.clientX
     : e.clientX;
   return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
 }
 
-// ── Source badge component ────────────────────────────────────────
+const MODE_ACCENT: Record<string, string> = {
+  analytics: "var(--analytics)",
+  genai:     "var(--genai)",
+  hybrid:    "var(--hybrid)",
+};
+
 function SourceBadge({ source }: { source: "youtube" | "itunes" | "loading" | "none" }) {
   if (source === "none") return null;
-  if (source === "loading") {
-    return (
-      <span
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium animate-pulse"
-        style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.3)", fontSize: 10 }}
-      >
-        <Loader2 className="w-2.5 h-2.5 animate-spin" /> Loading…
-      </span>
-    );
-  }
-  if (source === "youtube") {
-    return (
-      <span
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold"
-        style={{ background: "rgba(255,0,0,0.15)", color: "rgba(255,80,80,0.9)", fontSize: 10 }}
-        title="Playing via YouTube"
-      >
-        ▶ YouTube
-      </span>
-    );
-  }
-  // itunes
+  if (source === "loading") return (
+    <span
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs animate-pulse"
+      style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.3)", fontSize: 10 }}
+    >
+      <Loader2 className="w-2.5 h-2.5 animate-spin" /> Loading…
+    </span>
+  );
+  if (source === "youtube") return (
+    <span
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
+      style={{ background: "rgba(255,60,60,0.15)", color: "rgba(255,90,90,0.9)", fontSize: 10 }}
+    >
+      ▶ YouTube
+    </span>
+  );
   return (
     <span
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold"
-      style={{ background: "rgba(16,185,129,0.12)", color: "rgba(52,211,153,0.85)", fontSize: 10 }}
-      title="Playing via iTunes preview (30s)"
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
+      style={{ background: "rgba(45,212,191,0.12)", color: "rgba(52,211,153,0.85)", fontSize: 10 }}
     >
       ♫ iTunes Preview
     </span>
@@ -81,187 +71,223 @@ export function PlayerBar() {
   if (!currentSong) return null;
 
   const liked    = isLiked(currentSong.song_id);
+  const accent   = MODE_ACCENT[currentSong.mode] ?? "var(--analytics)";
   const modeMeta = MODE_META[currentSong.mode];
 
-  const handleProgressInteraction = (
-    e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>
-  ) => {
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
     seek(getPctFromEvent(e, e.currentTarget as HTMLDivElement));
   };
 
+  const currentTime = (progress / 100) * duration;
+
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-40"
+      className="fixed bottom-0 left-0 right-0 z-50"
       style={{
-        background:     "rgba(8,8,12,0.97)",
-        borderTop:      "1px solid rgba(255,255,255,0.07)",
-        backdropFilter: "blur(24px)",
+        height:         "88px",
+        backdropFilter: "blur(32px) saturate(180%)",
       }}
     >
-      {/* Mode accent line */}
+      {/* Blurred album art backdrop */}
+      {currentSong.cover_url && (
+        <div
+          className="absolute inset-0 opacity-20 pointer-events-none"
+          style={{
+            backgroundImage:    `url(${currentSong.cover_url})`,
+            backgroundSize:     "cover",
+            backgroundPosition: "center",
+            filter:             "blur(40px)",
+          }}
+        />
+      )}
+      {/* Dark overlay */}
+      <div className="absolute inset-0" style={{ background: "rgba(6, 6, 14, 0.90)" }} />
+      {/* Top glow + progress line */}
+      {/* Ambient glow that spans the full width — always visible */}
       <div
-        className="h-px w-full transition-all duration-500"
-        style={{ background: `var(--${currentSong.mode})`, opacity: 0.5 }}
+        className="absolute top-0 left-0 right-0 pointer-events-none"
+        style={{
+          height: "3px",
+          background: `linear-gradient(90deg, transparent 0%, ${accent}55 30%, ${accent}70 50%, ${accent}55 70%, transparent 100%)`,
+          filter: "blur(2px)",
+        }}
       />
+      {/* Hard top border */}
+      <div className="absolute top-0 left-0 right-0 h-px" style={{ background: "rgba(255,255,255,0.10)" }} />
+      {/* Progress line — follows playback */}
+      <div
+        className="absolute top-0 left-0 h-px transition-all duration-700"
+        style={{ background: accent, width: `${progress}%`, opacity: 1.0 }}
+      />
+      {/* Glow blob under the progress thumb */}
+      {progress > 0 && (
+        <div
+          className="absolute top-0 h-2 pointer-events-none transition-all duration-700"
+          style={{
+            left:    `calc(${Math.min(progress, 98)}% - 12px)`,
+            width:   "24px",
+            background: accent,
+            filter:  "blur(6px)",
+            opacity: 0.75,
+          }}
+        />
+      )}
 
-      <div className="max-w-screen-xl mx-auto px-3 sm:px-4">
+      <div className="relative h-full max-w-screen-2xl mx-auto px-4 sm:px-6 flex items-center">
 
-        {/* ── Mobile layout ─────────────────────────────────────── */}
-        <div className="sm:hidden py-2 space-y-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg overflow-hidden flex-shrink-0 relative">
-              {currentSong.cover_url ? (
-                <img src={currentSong.cover_url} alt={currentSong.title} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full bg-white/5 flex items-center justify-center">
-                  <Music className="w-4 h-4 text-white/20" />
-                </div>
-              )}
-            </div>
+        {/* ── MOBILE LAYOUT ─────────────────────────────────────────── */}
+        <div className="sm:hidden w-full space-y-2 py-2">
+          {/* Top row: art + title + controls */}
+          <div className="flex items-center gap-3">
+            <CoverArt song={currentSong} size={36} isLoadingYT={isLoadingYT} />
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-medium truncate text-white">{currentSong.title}</p>
-              <div className="flex items-center gap-1.5 mt-0.5">
-                <p className="text-xs truncate text-white/40">{currentSong.artist}</p>
-                {/* ✅ FIX: source badge on mobile */}
-                <SourceBadge source={audioSource} />
-              </div>
+              <p className="text-xs font-semibold truncate text-white">{currentSong.title}</p>
+              <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.4)" }}>{currentSong.artist}</p>
             </div>
+            <SourceBadge source={audioSource} />
             <button
               onClick={() => toggleLike(currentSong.song_id)}
-              className={clsx("p-1.5 flex-shrink-0 transition-all",
-                liked ? "text-red-400 scale-110" : "text-white/25"
-              )}
+              className="p-1.5 flex-shrink-0 transition-all"
+              style={{ color: liked ? "rgb(248,113,113)" : "rgba(255,255,255,0.3)" }}
+              aria-label={liked ? "Unlike song" : "Like song"}
+              aria-pressed={liked}
             >
               <Heart className="w-4 h-4" fill={liked ? "currentColor" : "none"} />
             </button>
+            <ControlBtn onClick={prev} aria-label="Previous"><SkipBack className="w-4 h-4" /></ControlBtn>
+            <PlayBtn isPlaying={isPlaying} onClick={togglePlay} accent={accent} size="sm" />
+            <ControlBtn onClick={next} aria-label="Next"><SkipForward className="w-4 h-4" /></ControlBtn>
           </div>
-
+          {/* Progress bar */}
           <ProgressBar
             progress={progress}
             duration={duration}
+            currentTime={currentTime}
             isLoadingDuration={audioSource === "loading"}
-            onSeek={handleProgressInteraction}
-            modeColor={`var(--${currentSong.mode})`}
+            onSeek={handleSeek}
+            accent={accent}
+            compact
           />
-
-          <div className="flex items-center justify-center gap-5">
-            <button onClick={prev} className="text-white/40 hover:text-white transition-colors">
-              <SkipBack className="w-4 h-4" />
-            </button>
-            <PlayButton isPlaying={isPlaying} onClick={togglePlay} />
-            <button onClick={next} className="text-white/40 hover:text-white transition-colors">
-              <SkipForward className="w-4 h-4" />
-            </button>
-          </div>
         </div>
 
-        {/* ── Desktop layout ─────────────────────────────────────── */}
-        <div className="hidden sm:grid grid-cols-3 items-center gap-4 py-3">
+        {/* ── DESKTOP LAYOUT ────────────────────────────────────────── */}
+        <div className="hidden sm:grid w-full grid-cols-3 items-center gap-6">
 
-          {/* Left — song info */}
+          {/* Left: song info */}
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-lg overflow-hidden flex-shrink-0 relative">
-              {currentSong.cover_url ? (
-                <img src={currentSong.cover_url} alt={currentSong.title} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full bg-white/5 flex items-center justify-center">
-                  <Music className="w-5 h-5 text-white/20" />
-                </div>
-              )}
-              {isLoadingYT && (
-                <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                  <Loader2 className="w-4 h-4 text-white animate-spin" />
-                </div>
-              )}
-            </div>
+            <CoverArt song={currentSong} size={44} isLoadingYT={isLoadingYT} />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium truncate text-white">{currentSong.title}</p>
-              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                <p className="text-xs truncate text-white/45">{currentSong.artist}</p>
-                {/* ✅ FIX: prominent source badge on desktop */}
+              <p className="text-sm font-semibold truncate text-white">{currentSong.title}</p>
+              <div className="flex items-center gap-2 mt-0.5">
+                <p className="text-xs truncate" style={{ color: "rgba(255,255,255,0.42)" }}>
+                  {currentSong.artist}
+                </p>
                 <SourceBadge source={audioSource} />
               </div>
             </div>
             <button
               onClick={() => toggleLike(currentSong.song_id)}
-              className={clsx(
-                "p-1.5 rounded-full flex-shrink-0 transition-all",
-                liked ? "text-red-400 scale-110" : "text-white/25 hover:text-white/60"
-              )}
-              aria-label={liked ? "Unlike" : "Like"}
+              className="p-1.5 rounded-full flex-shrink-0 transition-all"
+              style={{ color: liked ? "rgb(248,113,113)" : "rgba(255,255,255,0.25)" }}
+              aria-label={liked ? "Unlike song" : "Like song"}
               aria-pressed={liked}
             >
               <Heart className="w-4 h-4" fill={liked ? "currentColor" : "none"} />
             </button>
           </div>
 
-          {/* Center — controls + progress */}
+          {/* Center: controls + progress */}
           <div className="flex flex-col items-center gap-2">
             <div className="flex items-center gap-4">
-              <button onClick={prev} className="text-white/35 hover:text-white transition-colors" aria-label="Previous">
+              <ControlBtn onClick={prev} aria-label="Previous">
                 <SkipBack className="w-4 h-4" />
-              </button>
-              <PlayButton isPlaying={isPlaying} onClick={togglePlay} />
-              <button onClick={next} className="text-white/35 hover:text-white transition-colors" aria-label="Next">
+              </ControlBtn>
+              <PlayBtn isPlaying={isPlaying} onClick={togglePlay} accent={accent} size="md" />
+              <ControlBtn onClick={next} aria-label="Next">
                 <SkipForward className="w-4 h-4" />
-              </button>
+              </ControlBtn>
             </div>
-
             <ProgressBar
               progress={progress}
               duration={duration}
+              currentTime={currentTime}
               isLoadingDuration={audioSource === "loading"}
-              onSeek={handleProgressInteraction}
-              modeColor={`var(--${currentSong.mode})`}
+              onSeek={handleSeek}
+              accent={accent}
             />
           </div>
 
-          {/* Right — volume + autoplay + queue */}
+          {/* Right: volume + queue + autoplay */}
           <div className="flex items-center gap-2 justify-end">
             {(isLoadingYT || isLoadingNext) && (
-              <span className="text-xs text-white/25 flex items-center gap-1">
+              <span className="text-xs flex items-center gap-1" style={{ color: "rgba(255,255,255,0.25)" }}>
                 <Loader2 className="w-3 h-3 animate-spin" />
-                <span className="hidden md:inline">{isLoadingNext ? "Finding next…" : "Loading…"}</span>
+                <span className="hidden lg:inline">{isLoadingNext ? "Finding next…" : "Loading…"}</span>
               </span>
             )}
 
+            {/* Mode badge */}
+            <span
+              className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold"
+              style={{
+                background: `${accent}22`,
+                color:      accent,
+                border:     `1px solid ${accent}44`,
+              }}
+            >
+              {modeMeta.icon} {modeMeta.label}
+            </span>
+
+            {/* Autoplay */}
             <button
               onClick={toggleAutoPlay}
               title={autoPlay ? "Autoplay on" : "Autoplay off"}
-              className={clsx(
-                "p-2 rounded-lg transition-all relative",
-                autoPlay ? "text-green-400 bg-green-400/10" : "text-white/25 hover:text-white/60"
-              )}
+              className="p-2 rounded-lg transition-all relative"
+              style={{
+                background: autoPlay ? "rgba(45,212,191,0.1)" : "transparent",
+                color:      autoPlay ? "var(--hybrid)" : "rgba(255,255,255,0.25)",
+              }}
+              aria-label={autoPlay ? "Disable autoplay" : "Enable autoplay"}
               aria-pressed={autoPlay}
             >
               <Infinity className="w-4 h-4" />
-              {autoPlay && <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-green-400" />}
+              {autoPlay && (
+                <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-hybrid-500" />
+              )}
             </button>
 
+            {/* Volume */}
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setVolume(volume > 0 ? 0 : 0.8)}
-                className="text-white/35 hover:text-white transition-colors"
+                className="transition-colors"
+                style={{ color: "rgba(255,255,255,0.35)" }}
                 aria-label={volume === 0 ? "Unmute" : "Mute"}
               >
-                {volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                {volume === 0
+                  ? <VolumeX className="w-4 h-4" />
+                  : <Volume2 className="w-4 h-4" />
+                }
               </button>
               <input
                 type="range" min={0} max={1} step={0.01} value={volume}
                 onChange={(e) => setVolume(parseFloat(e.target.value))}
-                className="w-20 hidden md:block"
-                style={{ height: 4, accentColor: `var(--${currentSong.mode})` }}
+                className="w-20 hidden lg:block"
+                style={{ accentColor: accent }}
                 aria-label="Volume"
               />
             </div>
 
+            {/* Queue */}
             <button
               onClick={toggleQueue}
-              className={clsx(
-                "p-2 rounded-lg transition-colors",
-                showQueue ? "text-white bg-white/10" : "text-white/35 hover:text-white"
-              )}
+              className="p-2 rounded-lg transition-all"
+              style={{
+                background: showQueue ? "rgba(255,255,255,0.1)" : "transparent",
+                color:      showQueue ? "white" : "rgba(255,255,255,0.35)",
+              }}
               title="Queue"
+              aria-label={showQueue ? "Hide queue" : "Show queue"}
               aria-pressed={showQueue}
             >
               <ListMusic className="w-4 h-4" />
@@ -273,50 +299,104 @@ export function PlayerBar() {
   );
 }
 
-// ── Sub-components ───────────────────────────────────────────────
+/* ── Sub-components ───────────────────────────────────────────── */
 
-function PlayButton({ isPlaying, onClick }: { isPlaying: boolean; onClick: () => void }) {
+function CoverArt({
+  song, size, isLoadingYT,
+}: {
+  song: any; size: number; isLoadingYT: boolean;
+}) {
+  return (
+    <div
+      className="rounded-xl overflow-hidden relative flex-shrink-0"
+      style={{ width: size, height: size }}
+    >
+      {song.cover_url ? (
+        <img
+                src={song.cover_url}
+                alt={song.title}
+                className="w-full h-full object-cover"
+                onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+              />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center" style={{ background: "rgba(255,255,255,0.08)" }}>
+          <Music className="w-4 h-4" style={{ color: "rgba(255,255,255,0.2)" }} />
+        </div>
+      )}
+      {isLoadingYT && (
+        <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+          <Loader2 className="w-3 h-3 text-white animate-spin" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlayBtn({
+  isPlaying, onClick, accent, size,
+}: {
+  isPlaying: boolean; onClick: () => void; accent: string; size: "sm" | "md";
+}) {
+  const dim = size === "md" ? "w-10 h-10" : "w-8 h-8";
   return (
     <button
       onClick={onClick}
-      className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-black hover:scale-105 hover:bg-white/90 transition-all shadow-md"
+      className={`${dim} rounded-full flex items-center justify-center text-black transition-all hover:scale-105 active:scale-95`}
+      style={{
+        background: "white",
+        boxShadow:  `0 0 16px ${accent}55`,
+      }}
       aria-label={isPlaying ? "Pause" : "Play"}
     >
-      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+      {isPlaying
+        ? <Pause className={size === "md" ? "w-4 h-4" : "w-3.5 h-3.5"} />
+        : <Play  className={size === "md" ? "w-4 h-4 ml-0.5" : "w-3.5 h-3.5 ml-0.5"} />
+      }
     </button>
   );
 }
 
-// ✅ FIX: ProgressBar shows "–:––" while loading, has larger click target
+function ControlBtn({
+  children, onClick, ...rest
+}: {
+  children: React.ReactNode; onClick: () => void; [key: string]: any;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="transition-colors"
+      style={{ color: "rgba(255,255,255,0.35)" }}
+      onMouseEnter={(e) => { e.currentTarget.style.color = "rgba(255,255,255,0.8)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.color = "rgba(255,255,255,0.35)"; }}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
+}
+
 function ProgressBar({
-  progress,
-  duration,
-  isLoadingDuration,
-  onSeek,
-  modeColor,
+  progress, duration, currentTime, isLoadingDuration, onSeek, accent, compact,
 }: {
   progress:          number;
   duration:          number;
+  currentTime:       number;
   isLoadingDuration: boolean;
-  onSeek:            (e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => void;
-  modeColor:         string;
+  onSeek:            (e: any) => void;
+  accent:            string;
+  compact?:          boolean;
 }) {
-  const currentTime = (progress / 100) * duration;
-
   const timeStr = (t: number, loading: boolean) => {
-    if (loading && t <= 0) return (
-      <span className="animate-pulse opacity-50">–:––</span>
-    );
+    if (loading && t <= 0) return <span className="animate-pulse opacity-50">–:––</span>;
     return formatTime(t);
   };
 
   return (
-    <div className="w-full flex items-center gap-2">
-      <span className="text-xs w-8 text-right tabular-nums font-mono" style={{ color: "rgba(255,255,255,0.28)" }}>
+    <div className={`w-full flex items-center gap-2 ${compact ? "" : ""}`}>
+      <span className="text-xs w-8 text-right tabular-nums" style={{ color: "rgba(255,255,255,0.25)", fontFamily: "monospace" }}>
         {timeStr(currentTime, isLoadingDuration)}
       </span>
 
-      {/* ✅ FIX: taller hit area (h-4) wrapping the visible h-1 bar */}
       <div
         className="flex-1 h-4 flex items-center cursor-pointer group"
         onClick={onSeek}
@@ -328,25 +408,28 @@ function ProgressBar({
         aria-label="Playback position"
       >
         <div
-          className="w-full h-1.5 rounded-full relative"
-          style={{ background: "rgba(255,255,255,0.12)" }}
+          className="w-full rounded-full relative transition-all duration-100"
+          style={{ height: "3px", background: "rgba(255,255,255,0.1)" }}
         >
+          {/* Filled track */}
           <div
-            className="h-full rounded-full transition-none"
-            style={{ width: `${progress}%`, background: modeColor, opacity: 0.9 }}
+            className="h-full rounded-full"
+            style={{ width: `${progress}%`, background: accent }}
           />
-          {/* ✅ FIX: handle always visible (not just on hover) when playing */}
+          {/* Handle */}
           <div
-            className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-md transition-opacity"
+            className="absolute top-1/2 -translate-y-1/2 rounded-full bg-white shadow-md transition-all duration-100 opacity-0 group-hover:opacity-100"
             style={{
-              left: `calc(${progress}% - 6px)`,
-              opacity: progress > 0 ? 1 : 0,
+              width:  "12px",
+              height: "12px",
+              left:   `calc(${progress}% - 6px)`,
+              opacity: progress > 0 ? undefined : 0,
             }}
           />
         </div>
       </div>
 
-      <span className="text-xs w-8 tabular-nums font-mono" style={{ color: "rgba(255,255,255,0.28)" }}>
+      <span className="text-xs w-8 tabular-nums" style={{ color: "rgba(255,255,255,0.25)", fontFamily: "monospace" }}>
         {timeStr(duration, isLoadingDuration)}
       </span>
     </div>

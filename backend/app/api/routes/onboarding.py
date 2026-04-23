@@ -403,18 +403,13 @@ async def get_onboarding_suggestions(
     energy_min, energy_max = ENERGY_RANGE.get(body.energy, (0.0, 1.0))
     count = min(max(body.count, 4), 20)
 
-    genre_clauses = " OR ".join(
-        f"LOWER(g.name) LIKE LOWER(:g{i})" for i, _ in enumerate(body.genres)
-    )
     params: dict = {
         "energy_min": energy_min,
         "energy_max": energy_max,
-        "limit":      count,
+        "limit":      max(count * 5, 30),
     }
-    for i, genre in enumerate(body.genres):
-        params[f"g{i}"] = f"%{genre}%"
 
-    query = text(f"""
+    query = text("""
         SELECT DISTINCT ON (s.id)
             s.id, s.title, a.name AS artist, g.name AS genre
         FROM songs s
@@ -422,12 +417,22 @@ async def get_onboarding_suggestions(
         JOIN song_features sf ON sf.song_id = s.id
         LEFT JOIN genres g  ON g.id  = s.genre_id
         WHERE sf.energy BETWEEN :energy_min AND :energy_max
-          {"AND (" + genre_clauses + ")" if genre_clauses else ""}
         ORDER BY s.id, s.play_count DESC
         LIMIT :limit
     """)
 
     rows = (await db.execute(query, params)).fetchall()
+
+    if body.genres:
+        lowered_genres = [g.lower() for g in body.genres]
+        filtered = []
+        for row in rows:
+            genre_name = (row.genre or "").lower()
+            if any(g in genre_name for g in lowered_genres):
+                filtered.append(row)
+            if len(filtered) >= count:
+                break
+        rows = filtered
 
     # If insufficient results, fall back to most-played without genre filter
     if len(rows) < 4:

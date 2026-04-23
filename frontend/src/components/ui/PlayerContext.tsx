@@ -52,11 +52,7 @@ interface PlayerActions {
 
 const PlayerContext = createContext<(PlayerState & PlayerActions) | null>(null);
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-function getToken() {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("access_token");
-}
+const YT_ORIGIN = "https://www.youtube.com";
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [currentSong,    setCurrentSong]    = useState<QueueItem | null>(null);
@@ -74,8 +70,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [itunesAudioSrc,      setItunesAudioSrc]      = useState<string | null>(null);
   const [usingItunesFallback, setUsingItunesFallback] = useState(false);
 
-  // Track token for user-switch detection
-  const [currentToken, setCurrentToken] = useState<string | null>(() => getToken());
+  const [authEpoch, setAuthEpoch] = useState(0);
 
   const iframeRef          = useRef<HTMLIFrameElement | null>(null);
   const itunesAudioRef     = useRef<HTMLAudioElement | null>(null);
@@ -108,13 +103,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ? "youtube"
           : "loading";
 
-  // Poll localStorage every 2s to detect token change (logout/login)
+  // Listen for explicit auth lifecycle changes (login/logout/session refresh).
   useEffect(() => {
-    const interval = setInterval(() => {
-      const token = getToken();
-      setCurrentToken((prev) => (token !== prev ? token : prev));
-    }, 2000);
-    return () => clearInterval(interval);
+    const onAuthChanged = () => setAuthEpoch((x) => x + 1);
+    window.addEventListener("auth-changed", onAuthChanged);
+    return () => window.removeEventListener("auth-changed", onAuthChanged);
   }, []);
 
   // When user changes: clear all player state + reload liked songs
@@ -134,22 +127,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     songEndedFiredRef.current = false;
     autoplayedVideoRef.current = null;
 
-    if (currentToken) {
-      libraryApi
-        .getLikedSongs()
-        .then((r) => {
-          const ids: number[] = r.data.songs.map((s: any) => s.song_id);
-          setLikedSongs(new Set(ids));
-        })
-        .catch(() => {});
-    }
+    libraryApi
+      .getLikedSongs()
+      .then((r) => {
+        const ids: number[] = r.data.songs.map((s: any) => s.song_id);
+        setLikedSongs(new Set(ids));
+      })
+      .catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentToken]);
+  }, [authEpoch]);
 
   const sendYTCommand = useCallback((func: string, args: unknown[] = []) => {
     iframeRef.current?.contentWindow?.postMessage(
       JSON.stringify({ event: "command", func, args }),
-      "*",
+      YT_ORIGIN,
     );
   }, []);
 
@@ -171,7 +162,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // Re-send "listening" to trigger infoDelivery from YT
       iframeRef.current?.contentWindow?.postMessage(
         JSON.stringify({ event: "listening", id: 1, channel: "widget" }),
-        "*",
+        YT_ORIGIN,
       );
     }, 2000);
   }, [stopDurationPoll]);
@@ -192,10 +183,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     autoplayedVideoRef.current = null;
 
     try {
-      const token = getToken() || "";
-      const res   = await fetch(`${API_BASE}/api/v1/youtube/${songId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res   = await fetch(`${API_BASE}/api/v1/youtube/${songId}`, { credentials: "include" });
       const data = await res.json();
       if (data.video_id) {
         setYoutubeVideoId(data.video_id);
@@ -234,7 +222,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       currentTimeRef.current = 0; durationRef.current = 0; songEndedFiredRef.current = false;
       setProgress(0); setDuration(0); setYoutubeVideoId(null); setItunesAudioSrc(null);
       setTimeout(() => fetchYouTubeIdInner(nextItem.song_id, nextItem.preview_url), 200);
-      recommendApi.logPlay({ song_id: nextItem.song_id }).catch(() => {});
     } catch { setIsPlaying(false); }
     finally { setIsLoadingNext(false); }
   }, [fetchYouTubeIdInner]);
@@ -245,13 +232,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       songEndedFiredRef.current = true;
       if (currentSongRef.current) setHistory((h) => [...h.slice(-19), currentSongRef.current!]);
       const q = queueRef.current;
+      const finished = currentSongRef.current;
+      const playedSeconds = Math.round(currentTimeRef.current || 0);
+      if (finished && playedSeconds > 0) {
+        recommendApi
+          .logPlay({ song_id: finished.song_id, play_duration_s: playedSeconds, skipped: false })
+          .catch(() => {});
+      }
+
       if (q.length > 0) {
         const [nextSong, ...rest] = q;
         setQueue(rest); setCurrentSong(nextSong); setIsPlaying(true);
         currentTimeRef.current = 0; durationRef.current = 0; songEndedFiredRef.current = false;
         setProgress(0); setDuration(0); setYoutubeVideoId(null); setItunesAudioSrc(null);
         setTimeout(() => fetchYouTubeIdInner(nextSong.song_id, nextSong.preview_url), 200);
-        recommendApi.logPlay({ song_id: nextSong.song_id }).catch(() => {});
       } else if (autoPlayRef.current) {
         fetchAndQueueNext();
       } else {
@@ -290,7 +284,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [youtubeVideoId, sendYTCommand]);
 
   const handleIframeLoad = useCallback(() => {
-    iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "*");
+    iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YT_ORIGIN);
     sendYTCommand("setVolume", [Math.round(volume * 100)]);
     if (isPlayingRef.current) setTimeout(() => sendYTCommand("playVideo"), 50);
     startDurationPoll();
@@ -298,6 +292,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {
+      if (e.origin !== YT_ORIGIN) return;
       let data: any;
       try { data = JSON.parse(e.data); } catch { return; }
       if (data.event === "infoDelivery" && data.info) {
@@ -340,7 +335,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const rest = newQueue.filter((s) => s.song_id !== song.song_id).map((s, i) => ({ ...s, mode, queueId: `${s.song_id}-${Date.now()}-${i}` }));
         setQueue(rest);
       }
-      recommendApi.logPlay({ song_id: song.song_id }).catch(() => {});
       fetchYouTubeIdInner(song.song_id, song.preview_url);
     },
     [fetchYouTubeIdInner, stopDurationPoll],

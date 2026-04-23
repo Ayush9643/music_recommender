@@ -5,12 +5,13 @@ from fastapi.middleware.cors import CORSMiddleware
 import structlog
 
 from app.config import settings
-from app.database import engine, Base
+from app.database import engine, Base, AsyncSessionLocal
 from app.api.routes import recommendations
 from app.api.routes import library as library_route
 from app.api.routes import artist_album_routes
 from app.api.routes import youtube as youtube_route, auth, health
 from app.api.routes import onboarding
+from app.api.routes import mixtape as mixtape_route
 
 logger = structlog.get_logger()
 
@@ -20,9 +21,12 @@ async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
     logger.info("Starting Music Recommender API", env=settings.ENVIRONMENT)
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    logger.info("Database tables ready")
+    if settings.ENVIRONMENT.lower() == "development":
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        logger.info("Database tables ready (development auto-create)")
+    else:
+        logger.info("Skipping Base.metadata.create_all (use Alembic migrations)")
 
     from app.pipelines.genai_pipeline import get_embedding_model
     logger.info("Warming up embedding model...")
@@ -30,6 +34,17 @@ async def lifespan(app: FastAPI):
     logger.info("Embedding model ready — startup complete")
 
     yield
+
+    # Fit Mixtape PCA model if not already saved
+    from app.pipelines.mixtape_pipeline import fit_and_save_pca, _PCA_PATH, _load_musicnn
+    _load_musicnn()   # warm up MusiCNN while starting
+    if not _PCA_PATH.exists():
+        logger.info("Fitting Mixtape PCA model on song features...")
+        async with AsyncSessionLocal() as db:
+            ok = await fit_and_save_pca(db)
+        logger.info("Mixtape PCA ready" if ok else "Mixtape PCA skipped (insufficient data)")
+    else:
+        logger.info("Mixtape PCA model found — skipping fit")
 
     logger.info("Shutting down")
     await engine.dispose()
@@ -70,6 +85,7 @@ app.include_router(recommendations.router,     prefix="/api/v1/recommendations",
 app.include_router(artist_album_routes.router, prefix="/api/v1/library",          tags=["Artist/Album"])
 app.include_router(library_route.router,       prefix="/api/v1/library",          tags=["Library"])
 app.include_router(health.router,              prefix="/api/v1/health",           tags=["Health"])
+app.include_router(mixtape_route.router,       prefix="/api/v1/mixtape",           tags=["Mixtape DNA"])
 
 
 @app.get("/")

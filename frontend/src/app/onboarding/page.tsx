@@ -95,11 +95,10 @@ export default function OnboardingPage() {
       setLoadingSuggestions(true);
       setSuggestionsError(false);
       try {
-        const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
         const res = await axios.post(
           `${API_BASE}/api/v1/onboarding/suggestions`,
           { genres: selectedGenres, energy: selectedEnergy, count: 8 },
-          { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 }
+          { withCredentials: true, timeout: 8000 }
         );
         const songs: SuggestedSong[] = res.data.songs ?? [];
         if (songs.length >= 4) {
@@ -138,6 +137,13 @@ export default function OnboardingPage() {
         energy:         selectedEnergy,
         liked_song_ids,
       });
+      // Save vibe selections to localStorage so the home page can
+      // immediately switch to GenAI mode with matching queries,
+      // giving new users relevant recommendations right away.
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('vibeGenres',  JSON.stringify(selectedGenres));
+        localStorage.setItem('vibeEnergy',  selectedEnergy);
+      }
       setTimeout(() => router.push("/"), 2000);
     } catch (err) {
       console.error("Vibe check failed:", err);

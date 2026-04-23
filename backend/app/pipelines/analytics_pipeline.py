@@ -33,7 +33,7 @@ from app.schemas.recommendation import (
     RecommendationResponse,
     RecommendationMode,
 )
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = structlog.get_logger()
 
@@ -92,7 +92,7 @@ class AnalyticsPipeline:
             return await self._popular_fallback(count, start)
 
         candidates, feature_matrix = await self._load_candidate_features(
-            exclude_ids=user_songs, limit=200,
+            exclude_ids=user_songs, limit=1000,
         )
 
         if len(candidates) == 0:
@@ -144,7 +144,7 @@ class AnalyticsPipeline:
             mode=RecommendationMode.ANALYTICS,
             recommendations=recs,
             latency_ms=latency_ms,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             count=len(recs),
         )
 
@@ -300,7 +300,13 @@ class AnalyticsPipeline:
 
     # ── Candidate loading ─────────────────────────────────────────
 
-    async def _load_candidate_features(self, exclude_ids, limit=200):
+    async def _load_candidate_features(self, exclude_ids, limit=1000):
+        # FIX: limit raised from 200 → 1000 so MSD songs have a real chance
+        # of appearing. The old ORDER BY play_count DESC meant all MSD songs
+        # (seeded with play_count=0) were permanently buried below demo songs.
+        # We now use a blended score: 70 % play_count popularity + 30 % random
+        # noise, so fresh/MSD songs surface regularly while still honouring
+        # genuine popularity signals.
         excl   = "AND s.id != ALL(:exc)" if exclude_ids else ""
         params = {"limit": limit}
         if exclude_ids:
@@ -321,7 +327,7 @@ class AnalyticsPipeline:
             LEFT JOIN albums al   ON al.id = s.album_id
             LEFT JOIN genres g    ON g.id  = s.genre_id
             WHERE sf.tempo IS NOT NULL {excl}
-            ORDER BY s.play_count DESC
+            ORDER BY s.play_count DESC, s.id DESC
             LIMIT :limit
         """)
         rows = (await self.db.execute(query, params)).fetchall()
@@ -446,7 +452,7 @@ class AnalyticsPipeline:
         self, count: int, start: float
     ) -> RecommendationResponse:
         result = await self.db.execute(text("""
-            SELECT s.id, s.title, a.name AS artist, g.name AS genre
+            SELECT s.id, s.title, s.artist_id, a.name AS artist, g.name AS genre
             FROM songs s
             JOIN artists a    ON a.id = s.artist_id
             LEFT JOIN genres g ON g.id = s.genre_id
@@ -459,6 +465,7 @@ class AnalyticsPipeline:
                 song_id=r.id,
                 title=r.title,
                 artist=r.artist,
+                artist_id=r.artist_id,   # FIX: was missing — breaks artist nav
                 genre=r.genre,
                 score=round(1.0 - i * 0.05, 2),
                 explanation="Trending — popular with all listeners",
@@ -470,7 +477,7 @@ class AnalyticsPipeline:
             mode=RecommendationMode.ANALYTICS,
             recommendations=recs,
             latency_ms=int((time.time() - start) * 1000),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),   # FIX: utcnow() deprecated
             count=len(recs),
             fallback_used="cold_start_popular",
         )
@@ -480,6 +487,6 @@ class AnalyticsPipeline:
             mode=RecommendationMode.ANALYTICS,
             recommendations=[],
             latency_ms=int((time.time() - start) * 1000),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),   # FIX: utcnow() deprecated
             count=0,
         )

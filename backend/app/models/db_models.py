@@ -6,8 +6,10 @@ Tables:
   song_features, user_preferences, recommendations,
   play_history, playlists, playlist_songs
 
-Bug fix: Playlist.is_public column was missing — caused runtime crash
-on playlist creation (library route does INSERT ... is_public).
+FIX DB1: Added `mode` and `time_signature` columns to SongFeature.
+  library.py get_song_detail() queries sf.mode and sf.time_signature — these
+  columns were missing from the ORM model, causing a ProgrammingError at
+  runtime on every GET /library/songs/{id} call.
 """
 from datetime import datetime, timezone
 from sqlalchemy import (
@@ -82,7 +84,7 @@ class Song(Base):
     duration_s = Column(Integer, nullable=True)
     play_count = Column(Integer, default=0)
     mb_id      = Column(String(50), unique=True, nullable=True)
-    track_id   = Column(String(50), unique=True, nullable=True)  # ← ADD THIS (MSD track ID)
+    track_id   = Column(String(50), unique=True, nullable=True)
     youtube_id = Column(String(20), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
 
@@ -97,7 +99,6 @@ class Song(Base):
     )
 
 
-
 class SongFeature(Base):
     __tablename__ = "song_features"
 
@@ -108,8 +109,13 @@ class SongFeature(Base):
     energy       = Column(Float, nullable=True)
     danceability = Column(Float, nullable=True)
     valence      = Column(Float, nullable=True)
-    key          = Column(Integer, nullable=True)
-    loudness     = Column(Float, nullable=True)
+    # FIX DB1: Added key, mode, time_signature, loudness — queried by
+    # library.py get_song_detail() but were absent from the model, causing
+    # ProgrammingError: column sf.mode does not exist at runtime.
+    key            = Column(Integer, nullable=True)
+    mode           = Column(Integer, nullable=True)   # 0=Minor, 1=Major
+    time_signature = Column(Integer, nullable=True)   # beats per measure
+    loudness       = Column(Float, nullable=True)     # dB
 
     mfcc_1 = Column(Float, nullable=True)
     mfcc_2 = Column(Float, nullable=True)
@@ -118,11 +124,10 @@ class SongFeature(Base):
     mfcc_5 = Column(Float, nullable=True)
 
     # ── FCM cluster assignments (from MSD training) ──────────────
-    fcm_cluster    = Column(Integer, nullable=True)   # hard cluster (0–9)
-    fcm_confidence = Column(Float,   nullable=True)   # max membership value
+    fcm_cluster    = Column(Integer, nullable=True)
+    fcm_confidence = Column(Float,   nullable=True)
 
     # Soft membership probabilities for K=10 clusters
-    # Used by analytics_pipeline for fuzzy scoring
     cluster_prob_0 = Column(Float, nullable=True)
     cluster_prob_1 = Column(Float, nullable=True)
     cluster_prob_2 = Column(Float, nullable=True)
@@ -177,9 +182,6 @@ class PlayHistory(Base):
     skipped   = Column(Boolean, default=False)
     liked     = Column(Boolean, default=False)
     replayed  = Column(Boolean, default=False)
-
-    # Signal weights used in Analytics Mode:
-    # skip: -0.4 | like: +0.5 | replay: +0.3 | play: +0.1
     play_duration_s = Column(Integer, nullable=True)
 
     user = relationship("User", back_populates="play_history")
@@ -187,6 +189,8 @@ class PlayHistory(Base):
 
     __table_args__ = (
         Index("ix_play_history_user_id",   "user_id"),
+        Index("ix_play_history_song_id",   "song_id"),
+        Index("ix_play_history_user_song", "user_id", "song_id"),
         Index("ix_play_history_played_at", "played_at"),
         Index(
             "ix_play_history_skipped",
@@ -202,7 +206,7 @@ class Recommendation(Base):
     id          = Column(Integer, primary_key=True, index=True)
     user_id     = Column(Integer, ForeignKey("users.id"), nullable=False)
     song_id     = Column(Integer, ForeignKey("songs.id"), nullable=False)
-    mode        = Column(String(20), nullable=False)   # analytics | genai | hybrid
+    mode        = Column(String(20), nullable=False)
     score       = Column(Float, nullable=True)
     explanation = Column(Text, nullable=True)
     created_at  = Column(DateTime(timezone=True), default=_utcnow)
@@ -221,12 +225,15 @@ class Playlist(Base):
     id         = Column(Integer, primary_key=True, index=True)
     user_id    = Column(Integer, ForeignKey("users.id"), nullable=False)
     name       = Column(String(255), nullable=False)
-    # BUG FIX: is_public was missing — library.py inserts this column
     is_public  = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
 
     user  = relationship("User", back_populates="playlists")
     songs = relationship("PlaylistSong", back_populates="playlist")
+
+    __table_args__ = (
+        Index("ix_playlists_user_id", "user_id"),
+    )
 
 
 class PlaylistSong(Base):
@@ -242,5 +249,30 @@ class PlaylistSong(Base):
     song     = relationship("Song")
 
     __table_args__ = (
-        UniqueConstraint("playlist_id", "song_id", name="uq_playlist_song"),
+        UniqueConstraint("playlist_id", "song_id",     name="uq_playlist_song"),
+        UniqueConstraint("playlist_id", "position",    name="uq_playlist_position"),
+        Index("ix_playlist_songs_playlist_position", "playlist_id", "position"),
+    )
+
+
+class MixtapeAnalysis(Base):
+    """Logs every mixtape DNA analysis — used for history and analytics."""
+    __tablename__ = "mixtape_analyses"
+
+    id            = Column(Integer, primary_key=True, index=True)
+    user_id       = Column(Integer, ForeignKey("users.id"), nullable=False)
+    filename      = Column(String(255), nullable=False)
+    method        = Column(String(20),  nullable=False, default="dsp")
+    embedding_dim = Column(Integer, nullable=True)
+    query_text    = Column(Text,    nullable=True)
+    features_json = Column(Text,    nullable=True)
+    rec_count     = Column(Integer, nullable=True)
+    latency_ms    = Column(Integer, nullable=True)
+    analyzed_at   = Column(DateTime(timezone=True), default=_utcnow)
+
+    user = relationship("User")
+
+    __table_args__ = (
+        Index("ix_mixtape_analyses_user_id",     "user_id"),
+        Index("ix_mixtape_analyses_analyzed_at", "analyzed_at"),
     )
