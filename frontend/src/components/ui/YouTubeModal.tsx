@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { X, ExternalLink, Loader2, Music } from "lucide-react";
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
 interface YouTubeModalProps {
   songId: number;
   title: string;
@@ -37,11 +39,7 @@ export function YouTubeModal({
     setLoading(true);
     setError(false);
 
-    fetch(`http://localhost:8000/api/v1/youtube/${songId}`, {
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem("access_token") || ""}`,
-      },
-    })
+    fetch(`${API_BASE}/api/v1/youtube/${songId}`, { credentials: "include" })
       .then((r) => r.json())
       .then((data) => {
         if (data.video_id) {
@@ -54,11 +52,43 @@ export function YouTubeModal({
       .finally(() => setLoading(false));
   }, [songId]);
 
+  useEffect(() => {
+    const closeBtn = document.querySelector<HTMLButtonElement>('[data-modal-close="youtube"]');
+    closeBtn?.focus();
+
+    const onTrap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const modal = document.getElementById("youtube-modal");
+      if (!modal) return;
+      const focusables = modal.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", onTrap);
+    return () => document.removeEventListener("keydown", onTrap);
+  }, []);
+
   return (
     <div
+      id="youtube-modal"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: "rgba(0,0,0,0.85)", backdropFilter: "blur(8px)" }}
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="youtube-modal-title"
     >
       <div
         className="w-full max-w-2xl rounded-2xl overflow-hidden"
@@ -71,15 +101,15 @@ export function YouTubeModal({
               onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
           )}
           <div className="flex-1 min-w-0">
-            <p className="font-semibold truncate text-white">{title}</p>
+            <p id="youtube-modal-title" className="font-semibold truncate text-white">{title}</p>
             <p className="text-sm truncate" style={{ color: "rgba(255,255,255,0.5)" }}>{artist}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <a href={searchUrl} target="_blank" rel="noopener noreferrer"
-              className="p-2 rounded-lg" style={{ color: "rgba(255,255,255,0.4)" }}>
+              className="p-2 rounded-lg" style={{ color: "rgba(255,255,255,0.4)" }} aria-label="Open YouTube search">
               <ExternalLink className="w-4 h-4" />
             </a>
-            <button onClick={onClose} className="p-2 rounded-lg" style={{ color: "rgba(255,255,255,0.4)" }}>
+            <button data-modal-close="youtube" onClick={onClose} className="p-2 rounded-lg" style={{ color: "rgba(255,255,255,0.4)" }} aria-label="Close">
               <X className="w-4 h-4" />
             </button>
           </div>

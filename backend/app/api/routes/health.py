@@ -3,12 +3,14 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
+import structlog
 
 from app.database import get_db
 from app.config import settings
 from app.schemas.recommendation import HealthResponse, ServiceHealth
 
 router = APIRouter()
+logger = structlog.get_logger()
 
 
 @router.get("", response_model=HealthResponse)
@@ -21,7 +23,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
         await db.execute(text("SELECT 1"))
         pg = ServiceHealth(status="ok", latency_ms=int((time.time() - t) * 1000))
     except Exception as e:
-        pg = ServiceHealth(status="down", detail=str(e))
+        logger.warning("health_postgres_failed", error=str(e))
+        pg = ServiceHealth(status="down", detail="service unavailable")
 
     # ── Redis ────────────────────────────────────────────────────
     try:
@@ -31,7 +34,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
         await r.aclose()
         redis_health = ServiceHealth(status="ok", latency_ms=int((time.time() - t) * 1000))
     except Exception as e:
-        redis_health = ServiceHealth(status="down", detail=str(e))
+        logger.warning("health_redis_failed", error=str(e))
+        redis_health = ServiceHealth(status="down", detail="service unavailable")
 
     # ── Overall ──────────────────────────────────────────────────
     statuses = [pg.status, redis_health.status]
@@ -46,7 +50,8 @@ async def analytics_health(db: AsyncSession = Depends(get_db)):
         result = await db.execute(text("SELECT COUNT(*) FROM songs"))
         return {"status": "ok", "songs_in_db": result.scalar()}
     except Exception as e:
-        return {"status": "error", "detail": str(e)}
+        logger.warning("health_analytics_failed", error=str(e))
+        return {"status": "error", "detail": "service unavailable"}
 
 
 @router.get("/genai")

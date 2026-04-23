@@ -9,6 +9,7 @@ Endpoint: GET /api/v1/youtube/{song_id}
 import re
 
 import httpx
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
@@ -18,6 +19,7 @@ from app.core.security import get_current_user
 from app.models.db_models import User
 
 router = APIRouter(prefix="/youtube", tags=["YouTube"])
+logger = structlog.get_logger()
 
 
 async def _search_youtube(query: str) -> str | None:
@@ -33,15 +35,20 @@ async def _search_youtube(query: str) -> str | None:
                 "Chrome/120.0 Safari/537.36"
             )
         }
-        async with httpx.AsyncClient(timeout=10, headers=headers) as client:
+        async with httpx.AsyncClient(timeout=10, headers=headers, follow_redirects=True) as client:
             resp = await client.get(
                 "https://www.youtube.com/results",
                 params={"search_query": query},
             )
+            resp.raise_for_status()
             video_ids = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', resp.text)
-            return video_ids[0] if video_ids else None
+            if not video_ids:
+                return None
+            # Preserve first-seen order while removing duplicates.
+            unique_ids = list(dict.fromkeys(video_ids))
+            return unique_ids[0]
     except Exception as exc:
-        print(f"YouTube search error: {exc}")
+        logger.warning("youtube_search_failed", query=query, error=str(exc))
         return None
 
 

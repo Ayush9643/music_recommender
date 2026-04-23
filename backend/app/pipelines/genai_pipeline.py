@@ -174,7 +174,7 @@ class GenAIPipeline:
         start = time.time()
 
         history       = await self._get_user_history(user_id)
-        is_cold_start = len(history) < 5
+        is_cold_start = len(history) < 10  # raised from 5: vibe-check seeds 3 songs
 
         search_queries = self._build_search_queries(history, query_text, is_cold_start)
         logger.info("genai_search_queries", queries=search_queries)
@@ -505,25 +505,50 @@ class GenAIPipeline:
         queries: list[str] = []
 
         if query_text and len(query_text.strip()) > 2:
-            # ✅ FIX: Translate query into vibe-based music searches
-            # instead of searching iTunes literally for the user's words.
             vibe_queries = self._translate_query_to_vibe(query_text.strip())
             queries.extend(vibe_queries)
+            # FIX: When an explicit mood/vibe query is provided, return ONLY those
+            # vibe-translated terms. The old code always appended history-based
+            # artist and genre queries on top, so searching 'party' would also fire
+            # queries for sad artists the user previously listened to — completely
+            # defeating the mood tag intent.
+            seen_q: set[str] = set()
+            unique_q: list[str] = []
+            for q in queries:
+                ql = q.lower().strip()
+                if ql not in seen_q and len(ql) > 2:
+                    seen_q.add(ql)
+                    unique_q.append(q)
+            return unique_q[:5]
 
         if history:
+            # Use genres and artists from whatever history exists,
+            # even if < 5 entries (vibe-check seed songs count too)
+            seen_genres:  set[str] = set()
             seen_artists: set[str] = set()
-            for song in history[:3]:
-                artist = song["artist"].strip()
-                if len(artist) > 2 and artist not in seen_artists:
+            for song in history[:5]:
+                genre  = (song.get("genre") or "").strip()
+                artist = (song.get("artist") or "").strip()
+                if genre and len(genre) > 2 and genre.lower() not in seen_genres:
+                    seen_genres.add(genre.lower())
+                    queries.append(f"best {genre} songs")
+                if artist and len(artist) > 2 and artist not in seen_artists:
                     seen_artists.add(artist)
                     queries.append(artist)
 
         if is_cold_start or not queries:
-            queries.extend(["top hits 2024", "best songs 2024", "popular music"])
-
-        for fb in ["pop hits", "rock songs", "hip hop"]:
-            if len(queries) < 4:
-                queries.append(fb)
+            # True cold start: user has no history and no vibe check.
+            # Use a deliberately diverse set of queries so the user gets
+            # variety across genres rather than just mainstream pop.
+            queries.extend([
+                "top rock songs",
+                "best hip hop",
+                "popular pop music",
+                "jazz classics",
+                "electronic music hits",
+                "indie folk",
+                "r&b soul",
+            ])
 
         seen: set[str]    = set()
         unique: list[str] = []
@@ -533,7 +558,7 @@ class GenAIPipeline:
                 seen.add(q_lower)
                 unique.append(q)
 
-        return unique[:3]
+        return unique[:5]  # raised from 3 → 5 for cold start diversity
 
     # ── DB helpers ────────────────────────────────────────────────
 
@@ -549,6 +574,11 @@ class GenAIPipeline:
         FIX PERF: accepts a pre-fetched existing_map to skip per-song SELECT.
         """
         try:
+            # ── Fast path: DB-origin song (from _get_db_candidates fallback) ─
+            # These already have a real row — just return its ids; no INSERT.
+            if "_db_song_id" in track:
+                return track["_db_song_id"], track.get("_db_artist_id")
+
             # ── Fast path: song already in DB (from batch prefetch) ──
             if existing_map and track["itunes_id"] in existing_map:
                 song_id, artist_id = existing_map[track["itunes_id"]]
@@ -670,7 +700,7 @@ class GenAIPipeline:
                 ))
         return recs
 
-    async def _get_user_history(self, user_id: int, limit: int = 10) -> list[dict]:
+    async def _get_user_history(self, user_id: int, limit: int = 15) -> list[dict]:
         result = await self.db.execute(
             text("""
                 SELECT s.title, a.name AS artist, g.name AS genre
@@ -690,7 +720,7 @@ class GenAIPipeline:
     async def _get_db_candidates(self, limit: int = 10) -> list[dict]:
         result = await self.db.execute(
             text("""
-                SELECT s.id, s.title, a.name AS artist, g.name AS genre
+                SELECT s.id, s.title, s.artist_id, a.name AS artist, g.name AS genre
                 FROM songs   s
                 JOIN artists a  ON a.id = s.artist_id
                 LEFT JOIN genres g ON g.id = s.genre_id
@@ -701,15 +731,22 @@ class GenAIPipeline:
         )
         return [
             {
-                "itunes_id":   f"db_{r.id}",
-                "title":       r.title,
-                "artist":      r.artist,
-                "genre":       r.genre,
-                "preview_url": None,
-                "cover_url":   None,
-                "album":       "",
-                "duration_s":  0,
-                "rank":        0,
+                # FIX: tag with _db_song_id / _db_artist_id so _save_song_to_db
+                # can fast-return without hitting INSERT.  Old code used a
+                # synthetic mb_id like "db_42" which caused a duplicate song row
+                # to be created (new record with mb_id="db_42" for a song that
+                # already existed as id=42 with a real mb_id).
+                "itunes_id":     f"db_{r.id}",
+                "_db_song_id":   r.id,
+                "_db_artist_id": r.artist_id,
+                "title":         r.title,
+                "artist":        r.artist,
+                "genre":         r.genre,
+                "preview_url":   None,
+                "cover_url":     None,
+                "album":         "",
+                "duration_s":    0,
+                "rank":          0,
             }
             for r in result.fetchall()
         ]

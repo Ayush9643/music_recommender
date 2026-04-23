@@ -30,7 +30,22 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
   const [newName,   setNewName]   = useState("");
   const [added,     setAdded]     = useState<Set<number>>(new Set());
   const [saving,    setSaving]    = useState<number | null>(null);
+  const [errorMsg,  setErrorMsg]  = useState<string>("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+
+  const parsePlaylists = (payload: any): Playlist[] => {
+    const raw = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+      ? payload.items
+      : Array.isArray(payload?.playlists)
+      ? payload.playlists
+      : [];
+
+    return raw.filter((item: any) => item && typeof item.id === "number");
+  };
 
   // ✅ Fix: Escape closes modal
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -48,13 +63,44 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
     setLoading(true);
     setAdded(new Set());
     setNewName("");
+    setErrorMsg("");
     libraryApi.getPlaylists()
-      .then((r) => setPlaylists(r.data.playlists))
-      .catch(console.error)
+      .then((r) => setPlaylists(parsePlaylists(r.data)))
+      .catch((e) => {
+        console.error(e);
+        setPlaylists([]);
+        setErrorMsg("Could not load playlists. Please try again.");
+      })
       .finally(() => setLoading(false));
     // 🎨 Enhancement: auto-focus name input for fast creation
     setTimeout(() => inputRef.current?.focus(), 100);
   }, [song?.song_id]);
+
+  useEffect(() => {
+    if (!song) return;
+    closeBtnRef.current?.focus();
+
+    const onTrap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !modalRef.current) return;
+      const focusables = modalRef.current.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", onTrap);
+    return () => document.removeEventListener("keydown", onTrap);
+  }, [song]);
 
   if (!song) return null;
 
@@ -64,6 +110,7 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
     try {
       await libraryApi.addSongToPlaylist(playlistId, song.song_id);
       setAdded((prev) => new Set([...prev, playlistId]));
+      setErrorMsg("");
       // 🎨 Enhancement: update local song_count so UI reflects the add
       setPlaylists((prev) =>
         prev.map((pl) =>
@@ -72,6 +119,7 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
       );
     } catch (e) {
       console.error(e);
+      setErrorMsg("Could not add this song to the playlist.");
     } finally {
       setSaving(null);
     }
@@ -82,12 +130,20 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
     setCreating(true);
     try {
       const res = await libraryApi.createPlaylist(newName.trim());
-      const created = res.data;
+      const created = Array.isArray(res.data?.items)
+        ? res.data.items[0]
+        : res.data?.playlist ?? res.data;
+      if (!created?.id) {
+        setErrorMsg("Playlist was created but could not be loaded. Please refresh.");
+        return;
+      }
       setPlaylists((prev) => [created, ...prev]);
       setNewName("");
+      setErrorMsg("");
       await handleAdd(created.id);
     } catch (e) {
       console.error(e);
+      setErrorMsg("Could not create playlist. Please try again.");
     } finally {
       setCreating(false);
     }
@@ -99,6 +155,7 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
 
       {/* 🎨 Enhancement: scale-in animation */}
       <div
+        ref={modalRef}
         className="fixed z-50 left-1/2 top-1/2 w-full max-w-sm rounded-2xl overflow-hidden scale-in"
         style={{
           background: "#16161f",
@@ -106,6 +163,9 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
           boxShadow:  "0 24px 64px rgba(0,0,0,0.7)",
           transform:  "translate(-50%, -50%)",
         }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="playlist-modal-title"
       >
         {/* Header */}
         <div
@@ -113,12 +173,13 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
           style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}
         >
           <div>
-            <h3 className="text-sm font-semibold text-white">Add to playlist</h3>
+            <h3 id="playlist-modal-title" className="text-sm font-semibold text-white">Add to playlist</h3>
             <p className="text-xs mt-0.5 truncate text-white/38">
               {song.title} — {song.artist}
             </p>
           </div>
           <button
+            ref={closeBtnRef}
             onClick={onClose}
             className="p-1.5 rounded-lg text-white/35 hover:text-white/80 transition-colors"
             aria-label="Close"
@@ -126,6 +187,15 @@ export function PlaylistModal({ song, onClose }: PlaylistModalProps) {
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {errorMsg && (
+          <div
+            className="mx-4 mt-3 rounded-lg px-3 py-2 text-xs"
+            style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.18)", color: "rgba(248,113,113,0.95)" }}
+          >
+            {errorMsg}
+          </div>
+        )}
 
         {/* Create new playlist */}
         <div className="px-4 py-3" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>

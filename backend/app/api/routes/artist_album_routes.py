@@ -11,6 +11,7 @@ Rich stats computed from real DB data:
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
+from fastapi import Query
 from app.database import get_db
 from app.core.security import get_current_user
 from app.models.db_models import User
@@ -26,7 +27,9 @@ MODE_NAMES = {0: "Minor", 1: "Major"}
 @router.get("/artists/{artist_id}/full")
 async def get_artist_full(
     artist_id: int,
+    top_songs_limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
 ):
     # Basic artist info
     artist = (await db.execute(text(
@@ -63,10 +66,13 @@ async def get_artist_full(
         return {
             "artist_id": artist.id, "name": artist.name,
             "mb_id": artist.mb_id, "song_count": 0,
-            "total_plays": 0, "genres": [], "top_songs": [],
+            "total_plays": 0, "unique_listeners": 0,
+            "like_rate": 0, "skip_rate": 0,
+            "genres": [], "top_songs": [],
             "albums": [], "audio_fingerprint": {},
+            "key_distribution": {},
             "achievements": [], "genre_breakdown": [],
-            "career": {}
+            "career": {"debut_year": None, "latest_year": None, "active_years": None, "album_count": 0},
         }
 
     # Aggregate stats
@@ -203,7 +209,7 @@ async def get_artist_full(
             "energy":    round(s.energy, 3) if s.energy else None,
             "key":       KEY_NAMES[s.key] if s.key is not None and 0 <= s.key <= 11 else None,
         }
-        for s in songs_raw[:20]
+        for s in songs_raw[:top_songs_limit]
     ]
 
     return {
@@ -231,7 +237,9 @@ async def get_artist_full(
 @router.get("/albums/{album_id}/full")
 async def get_album_full(
     album_id: int,
+    track_limit: int = Query(100, ge=1, le=300),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
 ):
     album = (await db.execute(text("""
         SELECT al.id, al.title, al.release_year,
@@ -266,7 +274,18 @@ async def get_album_full(
             "album_id": album.id, "title": album.title,
             "artist": album.artist, "artist_id": album.artist_id,
             "release_year": album.release_year, "song_count": 0,
-            "songs": [], "stats": {}, "mood": {}, "achievements": []
+            "total_duration_s": 0, "total_plays": 0,
+            "songs": [],
+            "stats": {
+                "avg_tempo": None, "avg_energy": None, "avg_danceability": None,
+                "avg_valence": None, "avg_loudness": None,
+                "tempo_range": {"min": None, "max": None, "avg": None},
+                "dominant_key": None, "key_distribution": {},
+                "major_songs": 0, "minor_songs": 0, "genre_breakdown": {},
+                "like_rate": 0, "skip_rate": 0,
+            },
+            "mood": {"label": "Unknown", "color": "#7F77DD", "energy": 0.5, "valence": 0.5},
+            "achievements": [],
         }
 
     # Album stats
@@ -404,6 +423,6 @@ async def get_album_full(
                 "mode":       MODE_NAMES.get(s.mode) if s.mode is not None else None,
                 "loudness":   round(s.loudness, 1) if s.loudness else None,
             }
-            for s in songs
+            for s in songs[:track_limit]
         ],
     }

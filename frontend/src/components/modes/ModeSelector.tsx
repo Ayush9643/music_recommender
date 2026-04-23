@@ -1,9 +1,5 @@
 "use client";
 
-// 🎨 Enhancement: smoother active indicator, better mobile layout (icons always visible),
-//                 richer description text truncation, improved focus accessibility
-// ⚡ Optimization: no logic changes, pure render improvements
-
 import { RecommendationMode, MODE_META } from "@/types";
 import { clsx } from "clsx";
 
@@ -19,12 +15,40 @@ const SHORTCUTS: Record<RecommendationMode, string> = {
   hybrid:    "3",
 };
 
+const MODE_COLORS: Record<RecommendationMode, { glow: string; text: string; bg: string; border: string }> = {
+  analytics: {
+    glow:   "0 0 20px rgba(79, 142, 247, 0.35)",
+    text:   "var(--analytics)",
+    bg:     "rgba(79, 142, 247, 0.12)",
+    border: "rgba(79, 142, 247, 0.3)",
+  },
+  genai: {
+    glow:   "0 0 20px rgba(192, 132, 252, 0.35)",
+    text:   "var(--genai)",
+    bg:     "rgba(192, 132, 252, 0.12)",
+    border: "rgba(192, 132, 252, 0.3)",
+  },
+  hybrid: {
+    glow:   "0 0 20px rgba(45, 212, 191, 0.35)",
+    text:   "var(--hybrid)",
+    bg:     "rgba(45, 212, 191, 0.12)",
+    border: "rgba(45, 212, 191, 0.3)",
+  },
+};
+
 export function ModeSelector({ current, onChange }: ModeSelectorProps) {
   return (
-    <div className="glass-card p-1.5">
-      <div className="grid grid-cols-3 gap-1">
+    <div
+      className="p-1.5 rounded-2xl"
+      style={{
+        background: "rgba(255,255,255,0.03)",
+        border:     "1px solid rgba(255,255,255,0.07)",
+      }}
+    >
+      <div className="grid grid-cols-3 gap-1.5">
         {MODES.map((mode) => {
           const meta   = MODE_META[mode];
+          const mc     = MODE_COLORS[mode];
           const active = current === mode;
 
           return (
@@ -32,63 +56,56 @@ export function ModeSelector({ current, onChange }: ModeSelectorProps) {
               key={mode}
               onClick={() => onChange(mode)}
               aria-pressed={active}
-              aria-label={`${meta.label} mode — ${meta.description}`}
-              className={clsx(
-                "relative rounded-xl px-3 py-3 text-left transition-all duration-200 focus-ring",
-                active ? "bg-white/8 shadow-md" : "hover:bg-white/4"
-              )}
+              aria-label={`${meta.label} mode`}
+              className="relative rounded-xl px-4 py-4 text-left transition-all duration-200 focus-ring"
+              style={{
+                background:  active ? mc.bg : "transparent",
+                border:      `1px solid ${active ? mc.border : "transparent"}`,
+                boxShadow:   active ? mc.glow : "none",
+              }}
             >
-              {/* Active accent bar */}
-              {active && (
-                <div
-                  className={clsx("absolute inset-x-0 top-0 h-0.5 rounded-t-xl transition-all", meta.bgColor)}
-                />
-              )}
-
-              {/* Mode icon + label row */}
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-base leading-none">{meta.icon}</span>
+              {/* Icon + label row */}
+              <div className="flex items-center gap-2.5 mb-2">
+                <span className="text-lg leading-none">{meta.icon}</span>
                 <span
-                  className={clsx(
-                    "text-sm font-semibold transition-colors leading-none",
-                    active ? meta.color : "text-white/60"
-                  )}
+                  className="text-sm font-display font-bold leading-none transition-colors"
+                  style={{ color: active ? mc.text : "rgba(255,255,255,0.5)" }}
                 >
                   {meta.label}
                 </span>
-
-                {/* Keyboard shortcut — shown only when not active */}
                 <kbd
-                  className="ml-auto text-xs hidden sm:flex items-center justify-center w-4 h-4 rounded font-mono"
+                  className="ml-auto text-xs hidden sm:flex items-center justify-center w-4 h-4 rounded"
                   style={{
                     background: "rgba(255,255,255,0.06)",
-                    color:      active ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.2)",
-                    border:     "1px solid rgba(255,255,255,0.08)",
+                    color:      active ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.18)",
+                    border:     "1px solid rgba(255,255,255,0.06)",
+                    fontFamily: "monospace",
                   }}
                 >
                   {SHORTCUTS[mode]}
                 </kbd>
               </div>
 
-              {/* Description — hidden on mobile */}
+              {/* Description */}
               <p
-                className="text-xs leading-snug hidden sm:block"
-                style={{ color: active ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.28)" }}
+                className="text-xs leading-relaxed hidden sm:block"
+                style={{ color: active ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.22)" }}
               >
                 {meta.description}
               </p>
 
-              {/* Latency dot */}
-              <div className="mt-2 flex items-center gap-1.5">
-                <span
-                  className={clsx(
-                    "inline-block w-1.5 h-1.5 rounded-full transition-all",
-                    active ? meta.bgColor : "bg-white/15"
-                  )}
+              {/* Latency indicator */}
+              <div className="mt-2.5 flex items-center gap-1.5">
+                <div
+                  className="w-1.5 h-1.5 rounded-full transition-all"
+                  style={{ background: active ? mc.text : "rgba(255,255,255,0.15)" }}
                 />
                 <span
-                  className="text-xs font-mono"
-                  style={{ color: active ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.2)" }}
+                  className="text-xs"
+                  style={{
+                    color:      active ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.2)",
+                    fontFamily: "monospace",
+                  }}
                 >
                   {meta.latency}
                 </span>

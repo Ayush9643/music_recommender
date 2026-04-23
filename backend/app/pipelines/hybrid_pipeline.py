@@ -231,6 +231,12 @@ class HybridPipeline:
             base_rec = a_rec or g_rec
             genre    = base_rec.genre or "Unknown"
 
+            # FIX: carry artist_id from whichever pipeline provided it.
+            # Analytics always has it (from _load_candidate_features);
+            # GenAI has it after FIX B4. Without this, every Hybrid song
+            # card had artist_id=None → clicking the artist name did nothing.
+            artist_id = (a_rec.artist_id if a_rec else None) or (g_rec.artist_id if g_rec else None)
+
             genre_counts[genre] = genre_counts.get(genre, 0) + 1
 
             fused.append((
@@ -248,6 +254,7 @@ class HybridPipeline:
                     genai_score=round(g_score, 4),
                     preview_url=g_rec.preview_url if g_rec else None,
                     cover_url=g_rec.cover_url   if g_rec else None,
+                    artist_id=artist_id,           # FIX: was always None
                 ),
             ))
 
@@ -310,7 +317,7 @@ class HybridPipeline:
     async def _popular_fallback(self, count: int) -> list[RecommendedSong]:
         result = await self.db.execute(
             text("""
-                SELECT s.id, s.title, a.name AS artist, g.name AS genre
+                SELECT s.id, s.title, s.artist_id, a.name AS artist, g.name AS genre
                 FROM songs s
                 JOIN artists a    ON a.id = s.artist_id
                 LEFT JOIN genres g ON g.id = s.genre_id
@@ -324,6 +331,7 @@ class HybridPipeline:
                 song_id=r.id,
                 title=r.title,
                 artist=r.artist,
+                artist_id=r.artist_id,   # FIX: was missing — breaks artist nav
                 genre=r.genre,
                 score=round(1.0 - i * 0.05, 2),
                 explanation="Trending — popular with listeners",

@@ -94,6 +94,12 @@ function DetailSkeleton() {
 export function SongInfoModal({ song, onClose }: SongInfoModalProps) {
   const [detail,  setDetail]  = useState<SongDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const modalRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const closeBtn = node.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+    closeBtn?.focus();
+  }, []);
 
   // ✅ Fix: Escape key closes modal
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -110,11 +116,42 @@ export function SongInfoModal({ song, onClose }: SongInfoModalProps) {
     if (!song) return;
     setDetail(null);
     setLoading(true);
+    setErrorMsg("");
     libraryApi.getSongDetail(song.song_id)
       .then((r) => setDetail(r.data))
-      .catch(console.error)
+      .catch((e) => {
+        console.error(e);
+        setErrorMsg("Could not load song details right now.");
+      })
       .finally(() => setLoading(false));
   }, [song?.song_id]);
+
+  useEffect(() => {
+    if (!song) return;
+
+    const onTrap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const modal = document.getElementById("song-info-modal");
+      if (!modal) return;
+      const focusables = modal.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", onTrap);
+    return () => document.removeEventListener("keydown", onTrap);
+  }, [song]);
 
   if (!song) return null;
 
@@ -130,6 +167,8 @@ export function SongInfoModal({ song, onClose }: SongInfoModalProps) {
 
       {/* Modal — ✅ Fix: max-h + overflow-y-auto prevents page scroll */}
       <div
+        id="song-info-modal"
+        ref={modalRef}
         className="fixed z-50 left-1/2 top-1/2 w-full max-w-md rounded-2xl overflow-hidden scale-in"
         style={{
           background:  "#16161f",
@@ -138,6 +177,9 @@ export function SongInfoModal({ song, onClose }: SongInfoModalProps) {
           maxHeight:   "calc(100vh - 120px)",
           transform:   "translate(-50%, -50%)",
         }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="song-info-title"
       >
         {/* Inner scroll container */}
         <div className="overflow-y-auto max-h-[calc(100vh-140px)]">
@@ -157,7 +199,7 @@ export function SongInfoModal({ song, onClose }: SongInfoModalProps) {
             </div>
 
             <div className="flex-1 min-w-0 pt-1">
-              <h2 className="text-base font-semibold text-white truncate">{song.title}</h2>
+              <h2 id="song-info-title" className="text-base font-semibold text-white truncate">{song.title}</h2>
               <p className="text-sm mt-0.5 truncate text-white/50">{song.artist}</p>
               {(song.album || d?.album) && (
                 <p className="text-xs mt-1 truncate text-white/28 flex items-center gap-1">
@@ -175,6 +217,15 @@ export function SongInfoModal({ song, onClose }: SongInfoModalProps) {
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {errorMsg && (
+            <div
+              className="mx-5 mb-3 rounded-lg px-3 py-2 text-xs"
+              style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.18)", color: "rgba(248,113,113,0.95)" }}
+            >
+              {errorMsg}
+            </div>
+          )}
 
           {/* Stats row */}
           <div

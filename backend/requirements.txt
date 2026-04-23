@@ -43,3 +43,9 @@ tenacity==9.0.0
 # ── Embeddings ──────────────────────────────────────────────────
 # torch is installed separately in the Dockerfile from the PyTorch CPU index
 sentence-transformers==3.0.1
+
+# ── Mixtape DNA ─────────────────────────────────────────────────
+# essentia-tensorflow is installed separately in the Dockerfile
+# (needs to come before other deps due to TF version constraints)
+# asyncpg needed by seed_modern_songs.py direct DB connection
+asyncpg==0.29.0
